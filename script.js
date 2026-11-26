@@ -1647,7 +1647,7 @@ console.log(
   'color:#2da8d8; font-family:monospace; font-size:16px; font-weight:bold;'
 );
 console.log(
-  '%cHasnain Haroon | Civil Engineering × AI\nhasnianharoon456@gmail.com',
+  '%cEngr. Hasnain Haroon | Civil Engineering × AI\nhasnianharoon456@gmail.com',
   'color:#4fb894; font-family:monospace; font-size:12px;'
 );
 console.log(
@@ -1910,5 +1910,74 @@ console.log(
         icon.className = 'fas fa-copy';
       }, 1800);
     });
+  });
+})();
+
+
+/* ──────────────────────────────────────────────────────────────
+   32. SCROLL PROGRESS BAR
+──────────────────────────────────────────────────────────────── */
+(function initScrollProgress() {
+  const bar = document.getElementById('scrollProgress');
+  if (!bar) return;
+  let ticking = false;
+  function update() {
+    const max = document.documentElement.scrollHeight - window.innerHeight;
+    const pct = max > 0 ? Math.min(Math.max(window.scrollY / max, 0), 1) : 0;
+    bar.style.transform = 'scaleX(' + pct.toFixed(4) + ')';
+    ticking = false;
+  }
+  window.addEventListener('scroll', function () {
+    if (!ticking) { ticking = true; requestAnimationFrame(update); }
+  }, { passive: true });
+  window.addEventListener('resize', update);
+  update();
+})();
+
+/* ──────────────────────────────────────────────────────────────
+   33. EMBASSY PROJECT LIGHTBOX
+──────────────────────────────────────────────────────────────── */
+(function initEmbassyLightbox() {
+  const box = document.getElementById('embLightbox');
+  if (!box) return;
+  const img = document.getElementById('embLbImg');
+  const cap = document.getElementById('embLbCap');
+  const thumbs = [...document.querySelectorAll('.emb-thumb')];
+  let group = [], idx = 0, lastFocus = null;
+
+  function show(i) {
+    idx = (i + group.length) % group.length;
+    const t = group[idx];
+    img.src = t.dataset.full;
+    img.alt = t.dataset.caption || '';
+    cap.textContent = (t.dataset.caption || '') + (group.length > 1 ? '  ·  ' + (idx + 1) + ' / ' + group.length : '');
+    box.querySelector('.emb-lb-prev').style.display = box.querySelector('.emb-lb-next').style.display = group.length > 1 ? '' : 'none';
+  }
+  function open(t) {
+    group = thumbs.filter(x => x.dataset.group === t.dataset.group);
+    lastFocus = t; box.hidden = false; document.body.style.overflow = 'hidden';
+    show(group.indexOf(t)); box.querySelector('.emb-lb-close').focus();
+  }
+  function close() {
+    box.hidden = true; img.removeAttribute('src'); document.body.style.overflow = '';
+    if (lastFocus) lastFocus.focus();
+  }
+  thumbs.forEach(t => t.addEventListener('click', () => open(t)));
+  box.querySelector('.emb-lb-close').addEventListener('click', close);
+  box.querySelector('.emb-lb-prev').addEventListener('click', () => show(idx - 1));
+  box.querySelector('.emb-lb-next').addEventListener('click', () => show(idx + 1));
+  box.addEventListener('click', e => { if (e.target === box) close(); });
+  document.addEventListener('keydown', e => {
+    if (box.hidden) return;
+    if (e.key === 'Escape') close();
+    else if (e.key === 'ArrowLeft') show(idx - 1);
+    else if (e.key === 'ArrowRight') show(idx + 1);
+  });
+  let x0 = null;
+  box.addEventListener('touchstart', e => { x0 = e.touches[0].clientX; }, { passive: true });
+  box.addEventListener('touchend', e => {
+    if (x0 === null) return;
+    const dx = e.changedTouches[0].clientX - x0; x0 = null;
+    if (Math.abs(dx) > 50) show(idx + (dx < 0 ? 1 : -1));
   });
 })();
