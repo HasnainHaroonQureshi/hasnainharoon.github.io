@@ -29,12 +29,13 @@ const ease = {
 };
 
 /* Global mouse state — single source of truth */
-const MOUSE = { x: window.innerWidth / 2, y: window.innerHeight / 2, vx: 0, vy: 0, px: 0, py: 0 };
+const MOUSE = { t: 0, x: window.innerWidth / 2, y: window.innerHeight / 2, vx: 0, vy: 0, px: 0, py: 0 };
 document.addEventListener('mousemove', e => {
   MOUSE.vx = e.clientX - MOUSE.x;
   MOUSE.vy = e.clientY - MOUSE.y;
   MOUSE.px = MOUSE.x; MOUSE.py = MOUSE.y;
   MOUSE.x  = e.clientX; MOUSE.y = e.clientY;
+  MOUSE.t  = performance.now();
 }, { passive: true });
 
 /* ──────────────────────────────────────────────────────────────
@@ -84,7 +85,6 @@ document.addEventListener('mousemove', e => {
     position: 'fixed', inset: '0',
     pointerEvents: 'none',
     zIndex: '99997',
-    mixBlendMode: 'screen',
   });
   document.body.appendChild(trailCanvas);
   const tc = trailCanvas.getContext('2d');
@@ -116,8 +116,16 @@ document.addEventListener('mousemove', e => {
   let hue = 190;
   let scale = 1;
 
+  let idleCleared = false;
   function animCursor() {
     raf(animCursor);
+    /* Idle: stop all work once the mouse has been still for a moment */
+    if (document.hidden) return;
+    if (performance.now() - MOUSE.t > 1500) {
+      if (!idleCleared) { tc.clearRect(0, 0, trailCanvas.width, trailCanvas.height); idleCleared = true; }
+      return;
+    }
+    idleCleared = false;
     hue = (hue + 0.4) % 360;
 
     /* Dot snaps to cursor */
@@ -306,8 +314,8 @@ document.addEventListener('mousemove', e => {
   const bc = blobCanvas.getContext('2d');
 
   function resizeBlob() {
-    blobCanvas.width  = hero.offsetWidth;
-    blobCanvas.height = hero.offsetHeight;
+    blobCanvas.width  = Math.round(hero.offsetWidth / 2);
+    blobCanvas.height = Math.round(hero.offsetHeight / 2);
   }
   window.addEventListener('resize', resizeBlob, { passive: true });
   resizeBlob();
@@ -368,15 +376,14 @@ document.addEventListener('mousemove', e => {
     grd.addColorStop(0.6, `hsla(${(hue+30)%360},80%,50%,0.09)`);
     grd.addColorStop(1,   'transparent');
     bc.fillStyle   = grd;
-    bc.shadowBlur  = 40;
-    bc.shadowColor = `hsla(${hue},100%,65%,0.3)`;
     bc.fill();
-    bc.shadowBlur  = 0;
   }
 
-  let blobT = 0;
+  let blobT = 0, heroVisible = true;
+  new IntersectionObserver(es => es.forEach(e => { heroVisible = e.isIntersecting; })).observe(hero);
   function blobLoop() {
     raf(blobLoop);
+    if (!heroVisible || document.hidden) return;
     blobT += 0.008;
     bc.clearRect(0, 0, blobCanvas.width, blobCanvas.height);
 
@@ -1935,49 +1942,87 @@ console.log(
 })();
 
 /* ──────────────────────────────────────────────────────────────
-   33. EMBASSY PROJECT LIGHTBOX
+   33. EMBASSY SHOWCASE — counters, before/after, gallery tabs, lightbox
 ──────────────────────────────────────────────────────────────── */
-(function initEmbassyLightbox() {
-  const box = document.getElementById('embLightbox');
-  if (!box) return;
-  const img = document.getElementById('embLbImg');
-  const cap = document.getElementById('embLbCap');
-  const thumbs = [...document.querySelectorAll('.emb-thumb')];
-  let group = [], idx = 0, lastFocus = null;
+(function initEmbassyShowcase() {
+  const root = document.getElementById('embassy-project');
+  if (!root) return;
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  function show(i) {
-    idx = (i + group.length) % group.length;
-    const t = group[idx];
-    img.src = t.dataset.full;
-    img.alt = t.dataset.caption || '';
-    cap.textContent = (t.dataset.caption || '') + (group.length > 1 ? '  ·  ' + (idx + 1) + ' / ' + group.length : '');
-    box.querySelector('.emb-lb-prev').style.display = box.querySelector('.emb-lb-next').style.display = group.length > 1 ? '' : 'none';
+  /* count-up stats */
+  const nums = root.querySelectorAll('[data-count]');
+  const run = el => {
+    const end = +el.dataset.count; if (reduce) { el.textContent = end; return; }
+    const t0 = performance.now(), dur = 1400;
+    (function tick(t) { const p = Math.min((t - t0) / dur, 1); el.textContent = Math.round(end * (1 - Math.pow(1 - p, 3))); if (p < 1) requestAnimationFrame(tick); })(t0);
+  };
+  const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { nums.forEach(run); io.disconnect(); } }), { threshold: .4 });
+  io.observe(root.querySelector('.emb-hero'));
+  const heroEl = root.querySelector('.emb-hero');
+  new IntersectionObserver(es => es.forEach(e => heroEl.classList.toggle('live', e.isIntersecting)), { threshold: 0 }).observe(heroEl);
+
+  /* before / after */
+  const cmp = root.querySelector('.emb-compare');
+  const panes = [...root.querySelectorAll('.emb-cmp-pane')];
+  const range = root.querySelector('.emb-range');
+  const handle = root.querySelector('.emb-handle');
+  let raf = 0;
+  let latest = 50;
+  const setPos = v => {
+    latest = v;
+    if (raf) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0; v = latest;
+      const b = root.querySelector('.emb-cmp-pane.active .emb-cmp-before');
+      if (b) b.style.setProperty('--pos', v + '%');
+      handle.style.setProperty('--pos', v + '%');
+    });
+  };
+  range.addEventListener('input', () => setPos(range.value));
+  root.querySelectorAll('.emb-tab').forEach(tab => tab.addEventListener('click', () => {
+    root.querySelectorAll('.emb-tab').forEach(t => t.classList.toggle('active', t === tab));
+    panes.forEach(p => p.classList.toggle('active', p.dataset.pane === tab.dataset.pane));
+    range.value = 50; setPos(50);
+  }));
+  /* gentle intro sweep when first seen */
+  if (!reduce) {
+    const sweep = new IntersectionObserver(es => es.forEach(e => {
+      if (!e.isIntersecting) return; sweep.disconnect();
+      const t0 = performance.now();
+      (function s(t) { const p = Math.min((t - t0) / 1800, 1), v = 50 + 30 * Math.sin(p * Math.PI * 2) * (1 - p); range.value = v; setPos(v); if (p < 1) requestAnimationFrame(s); })(t0);
+    }), { threshold: .6 });
+    sweep.observe(cmp);
   }
-  function open(t) {
-    group = thumbs.filter(x => x.dataset.group === t.dataset.group);
-    lastFocus = t; box.hidden = false; document.body.style.overflow = 'hidden';
-    show(group.indexOf(t)); box.querySelector('.emb-lb-close').focus();
-  }
-  function close() {
-    box.hidden = true; img.removeAttribute('src'); document.body.style.overflow = '';
-    if (lastFocus) lastFocus.focus();
-  }
-  thumbs.forEach(t => t.addEventListener('click', () => open(t)));
+
+  /* gallery tabs + staggered reveal */
+  const galleries = [...root.querySelectorAll('.emb-gallery')];
+  const reveal = g => { g.querySelectorAll('.emb-tile').forEach((t, i) => t.style.setProperty('--i', i)); requestAnimationFrame(() => requestAnimationFrame(() => g.classList.add('in'))); };
+  root.querySelectorAll('.emb-gtab').forEach(btn => btn.addEventListener('click', () => {
+    root.querySelectorAll('.emb-gtab').forEach(b => b.classList.toggle('active', b === btn));
+    galleries.forEach(g => { const on = g.dataset.gallery === btn.dataset.gallery; g.classList.toggle('active', on); g.classList.remove('in'); if (on) reveal(g); });
+  }));
+  const gio = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { reveal(root.querySelector('.emb-gallery.active')); gio.disconnect(); } }), { threshold: .12 });
+  gio.observe(root.querySelector('.emb-gallery.active'));
+
+  /* lightbox */
+  const box = document.getElementById('embLightbox'), img = document.getElementById('embLbImg'), cap = document.getElementById('embLbCap');
+  let group = [], idx = 0, last = null;
+  const show = i => {
+    idx = (i + group.length) % group.length; const t = group[idx];
+    img.style.animation = 'none'; void img.offsetWidth; img.style.animation = '';
+    img.src = t.dataset.full; img.alt = t.dataset.caption || '';
+    cap.innerHTML = ''; cap.append(document.createTextNode(t.dataset.caption || ''));
+    const s = document.createElement('small'); s.textContent = (idx + 1) + ' / ' + group.length; cap.append(s);
+  };
+  const open = t => { group = [...t.closest('.emb-gallery, .emb-render') .querySelectorAll('.emb-tile')]; last = t; box.hidden = false; document.body.style.overflow = 'hidden'; show(group.indexOf(t)); box.querySelector('.emb-lb-close').focus(); };
+  const close = () => { box.hidden = true; img.removeAttribute('src'); document.body.style.overflow = ''; if (last) last.focus(); };
+  root.querySelectorAll('.emb-tile').forEach(t => t.addEventListener('click', () => open(t)));
   box.querySelector('.emb-lb-close').addEventListener('click', close);
   box.querySelector('.emb-lb-prev').addEventListener('click', () => show(idx - 1));
   box.querySelector('.emb-lb-next').addEventListener('click', () => show(idx + 1));
   box.addEventListener('click', e => { if (e.target === box) close(); });
-  document.addEventListener('keydown', e => {
-    if (box.hidden) return;
-    if (e.key === 'Escape') close();
-    else if (e.key === 'ArrowLeft') show(idx - 1);
-    else if (e.key === 'ArrowRight') show(idx + 1);
-  });
+  document.addEventListener('keydown', e => { if (box.hidden) return; if (e.key === 'Escape') close(); else if (e.key === 'ArrowLeft') show(idx - 1); else if (e.key === 'ArrowRight') show(idx + 1); });
   let x0 = null;
   box.addEventListener('touchstart', e => { x0 = e.touches[0].clientX; }, { passive: true });
-  box.addEventListener('touchend', e => {
-    if (x0 === null) return;
-    const dx = e.changedTouches[0].clientX - x0; x0 = null;
-    if (Math.abs(dx) > 50) show(idx + (dx < 0 ? 1 : -1));
-  });
+  box.addEventListener('touchend', e => { if (x0 === null) return; const dx = e.changedTouches[0].clientX - x0; x0 = null; if (Math.abs(dx) > 50) show(idx + (dx < 0 ? 1 : -1)); });
 })();
